@@ -1,18 +1,18 @@
-streamlit==1.66.1
-fastapi==0.162.0
+streamlit==1.67.0
+fastapi==0.165.0
 starlette==1.10.0
-uvicorn==0.52.0
-httpx==0.28.1
+uvicorn==0.55.0
+httpx==0.29.0
 
 pandas==2.2.3
-plotly==5.24.1
+plotly==7.2.0
 joblib==1.4.2
 pillow==13.0.0
-pyyaml==6.0.2
+pyyaml==6.0.4
 
 xgboost==3.0.2
 scikit-learn==1.5.2
 numpy==1.26.4
 scipy==1.11.4
 
-prometheus-client==0.21.1
+prometheus-client==0.26.0
