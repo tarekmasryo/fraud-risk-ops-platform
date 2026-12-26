@@ -1,1 +1,11 @@
-[]
+[
+  {
+    "id": "CVE-2026-137940",
+    "package": "pillow",
+    "version": "13.0.0",
+    "expires": "2027-01-31",
+    "owner": "Repository maintainer",
+    "reason": "ImageMath integer division can crash the process on a crafted image. Neither this project nor its installed dependencies call ImageMath, and the console accepts CSV uploads only. No patched release exists yet.",
+    "evidence": "SECURITY.md#temporary-vulnerability-exception"
+  }
+]
