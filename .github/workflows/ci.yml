@@ -70,6 +70,16 @@ jobs:
           curl -fsS http://127.0.0.1:8000/ready
           curl -fsS http://127.0.0.1:8000/metrics | head -n 5
 
+      - name: Console opens in its runtime image
+        run: |
+          docker compose exec -T ui python -c "
+          from streamlit.testing.v1 import AppTest
+          app = AppTest.from_file('/app/app.py', default_timeout=120).run()
+          assert not app.exception, [item.value for item in app.exception]
+          assert all(tab.children for tab in app.tabs) and len(app.tabs) == 5
+          print('console opened with', len(app.tabs), 'tabs and', len(app.dataframe), 'tables')
+          "
+
       - name: Verify test and runtime image inputs
         run: |
           python3 scripts/check_docker_context.py --images fraud-risk-ops:test fraud-risk-ops-api:local fraud-risk-ops-worker:local fraud-risk-ops-ui:local

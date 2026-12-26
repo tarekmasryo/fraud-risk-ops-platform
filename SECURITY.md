@@ -10,17 +10,25 @@ This repository ships **pre-trained serialized artifacts** in `artifacts/`. To k
 
 - CI runs `python scripts/audit_dependencies.py` as a **blocking** gate over the installed runtime and development environment, including transitive dependencies. Audit errors, unaudited packages, new findings, and expired exceptions fail the gate.
 - Only this repository's own editable distribution is excluded from advisory lookup; third-party editable distributions remain blocking. The project's code is covered by source review and tests.
-- Dependabot groups application, development, and GitHub Actions version updates. Security updates have a separate Python group. Routine version updates to `numpy`, `scipy`, `scikit-learn`, `xgboost`, `joblib`, and `pandas` are ignored; security updates remain enabled and must undergo artifact compatibility review. Repository security-update enablement is managed on GitHub, not by this file.
+- Dependabot groups application, development, and GitHub Actions version updates. Security updates have a separate Python group. Routine version updates to `numpy`, `scipy`, `scikit-learn`, `xgboost`, `joblib`, `pandas`, and `pyarrow` are ignored; security updates remain enabled and must undergo artifact compatibility review. Repository security-update enablement is managed on GitHub, not by this file.
 - `Streamlit` and `Pillow` belong to the application group, not the serialized model stack. Update them together when their constraints require it, and verify the rendered UI and existing model predictions.
 
 When the ML/data stack changes, refresh the artifacts and rerun the full validation suite before release.
+
+## Temporary vulnerability exception
+
+`security-exceptions.json` accepts only **CVE-2026-137940** (alias **GHSA-rr9w-vmjp-9cg9**) in **Pillow 13.0.0**, until **2027-01-31**. The repository maintainer owns review and removal. The audit checks the package, exact version, advisory or alias, and expiration; it does not suppress other Pillow findings. Expiration fails CI even if the advisory disappears.
+
+The [advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) concerns integer division in `ImageMath`, which can crash the process on a crafted image. Streamlit requires Pillow, every released version is affected, and no patched release exists yet. Neither this project nor its installed dependencies call `ImageMath`, and the console accepts CSV uploads only.
+
+Update Pillow and remove the exception as soon as a patched release is available. Do not extend it automatically.
 
 ## CVE-2024-5206 migration
 
 The reference release uses `scikit-learn==1.5.2` with newly trained calibrated
 RF/XGBoost models. The previous 1.4.2 artifacts are not supported by this runtime.
 The [advisory](https://github.com/advisories/GHSA-jw8x-6495-233v) is fixed from 1.5.0.
-`security-exceptions.json` is empty: the candidate installed graph passed a
+Its former exception was removed: the candidate installed graph passed a
 no-exception audit before removal, and the final release audit remains blocking.
 No package or advisory is suppressed by this migration.
 
