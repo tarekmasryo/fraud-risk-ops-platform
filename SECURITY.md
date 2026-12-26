@@ -10,7 +10,7 @@ This repository ships **pre-trained serialized artifacts** in `artifacts/`. To k
 
 - CI runs `python scripts/audit_dependencies.py` as a **blocking** gate over the installed runtime and development environment, including transitive dependencies. Audit errors, unaudited packages, new findings, and expired exceptions fail the gate.
 - Only this repository's own editable distribution is excluded from advisory lookup; third-party editable distributions remain blocking. The project's code is covered by source review and tests.
-- Dependabot groups application, development, and GitHub Actions version updates. Security updates have a separate Python group. Routine version updates to `numpy`, `scipy`, `scikit-learn`, `xgboost`, `joblib`, and `pandas` are ignored; security updates remain enabled and must undergo artifact compatibility review. Repository security-update enablement is managed on GitHub, not by this file.
+- Dependabot groups application, development, and GitHub Actions version updates. Security updates have a separate Python group. Routine version updates to `numpy`, `scipy`, `scikit-learn`, `xgboost`, `joblib`, `pandas`, and `pyarrow` are ignored; security updates remain enabled and must undergo artifact compatibility review. Repository security-update enablement is managed on GitHub, not by this file.
 - `Streamlit` and `Pillow` belong to the application group, not the serialized model stack. Update them together when their constraints require it, and verify the rendered UI and existing model predictions.
 
 When the ML/data stack changes, refresh the artifacts and rerun the full validation suite before release.

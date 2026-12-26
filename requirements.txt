@@ -13,6 +13,8 @@ pyyaml==6.0.2
 xgboost==3.0.2
 scikit-learn==1.5.2
 numpy==1.26.4
+# pyarrow 26 and later refuse NumPy 1.x, which the packaged models are tied to.
+pyarrow==25.0.1
 scipy==1.11.4
 
 prometheus-client==0.21.1
