@@ -1,12 +1,14 @@
 """Render the real console and exercise model/threshold controls after UI upgrades."""
 
+import pytest
 from streamlit.testing.v1 import AppTest
 
 from fraud_dashboard.core import config
-from fraud_dashboard.core.artifacts import project_root
+from fraud_dashboard.core.artifacts import holdout_results, load_metadata, project_root
 
 
-def test_console_renders_and_switches_model_and_threshold(monkeypatch, tmp_path):
+@pytest.fixture
+def local_console(monkeypatch, tmp_path):
     monkeypatch.setenv("FRAUD_API_URL", "http://127.0.0.1:1")
     monkeypatch.setattr(
         config,
@@ -20,6 +22,11 @@ def test_console_renders_and_switches_model_and_threshold(monkeypatch, tmp_path)
     )
     app = AppTest.from_file(str(project_root() / "app.py")).run(timeout=90)
     assert not app.exception, [item.value for item in app.exception]
+    return app
+
+
+def test_console_renders_and_switches_model_and_threshold(local_console):
+    app = local_console
     assert len(app.tabs) == 5
     app.sidebar.radio[0].set_value("Local")
     app.sidebar.selectbox[0].select("XGBoost (Calibrated)")
@@ -32,6 +39,45 @@ def test_console_renders_and_switches_model_and_threshold(monkeypatch, tmp_path)
     assert (
         next(x.value for x in app.sidebar.slider if x.label == "Manual decision threshold") == 0.42
     )
+
+
+def test_sample_shows_stored_holdout_results_instead_of_scoring_random_rows(local_console):
+    app = local_console
+
+    def metrics_page():
+        assert not app.exception, [item.value for item in app.exception]
+        return next(tab for tab in app.tabs if "Model Metrics" in tab.label)
+
+    def shown():
+        return {item.label: item.value for item in metrics_page().metric}
+
+    def stored(model_key, policy, *, cost_fp, cost_fn):
+        result = holdout_results(load_metadata(), model_key)[policy]
+        (_, fp), (fn, tp) = result["confusion_matrix"]
+        return {
+            "Precision": f"{result['precision']:.3f}",
+            "Recall": f"{result['recall']:.3f}",
+            "F1": f"{result['f1']:.3f}",
+            "Expected Cost": f"{fp * cost_fp + fn * cost_fn:,.0f}",
+            "True Positives": f"{tp:,}",
+        }
+
+    assert "Class" not in app.dataframe[0].value
+    assert shown() == stored("rf", "balanced", cost_fp=1, cost_fn=10)
+    insights = next(tab for tab in app.tabs if "Model Insights" in tab.label)
+    assert [item.value for item in insights.subheader] == ["Feature Importance (Training)"]
+
+    app.sidebar.selectbox[0].select("XGBoost (Calibrated)")
+    app.sidebar.selectbox[1].select("min_cost")
+    app.sidebar.number_input[1].set_value(25.0).run(timeout=90)
+    assert shown() == stored("xgb", "min_cost", cost_fp=1, cost_fn=25)
+
+    app.sidebar.radio[1].set_value("Manual threshold").run(timeout=90)
+    threshold = next(x for x in app.sidebar.slider if x.label == "Manual decision threshold")
+    threshold.set_value(0.42).run(timeout=90)
+    assert shown() == {}
+    assert any("0.420 is not one of the stored" in item.value for item in metrics_page().info)
+    assert len(metrics_page().dataframe) == 1
 
 
 def test_console_outage_clears_results_and_retry_recovers_without_fallback(monkeypatch):

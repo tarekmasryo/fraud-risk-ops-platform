@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,7 +20,7 @@ from sklearn.metrics import (
     roc_curve,
 )
 
-from fraud_dashboard.core.artifacts import load_models
+from fraud_dashboard.core.artifacts import holdout_results, load_metadata, load_models
 from fraud_dashboard.ui.api_client import BackendUnavailableError
 from fraud_dashboard.ui.data_io import validate_ui_dataframe
 from fraud_dashboard.ui.predictors import render_backend_unavailable
@@ -89,6 +90,77 @@ def expected_cost(
     fp = int(np.sum((y_true == 0) & (y_pred == 1)))
     fn = int(np.sum((y_true == 1) & (y_pred == 0)))
     return fp * float(cost_fp) + fn * float(cost_fn)
+
+
+def trained_importances(model: Any) -> pd.Series | None:
+    """Average the feature importances that a calibrated model's trees learned in training."""
+    estimators = [item.estimator for item in getattr(model, "calibrated_classifiers_", [])]
+    if not estimators or not all(hasattr(item, "feature_importances_") for item in estimators):
+        return None
+    learned = [pd.Series(e.feature_importances_, index=e.feature_names_in_) for e in estimators]
+    return pd.concat(learned, axis=1).mean(axis=1)
+
+
+def operating_point_metrics(
+    *, precision: float, recall: float, f1: float, cost: float, true_positives: int
+) -> None:
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("Precision", f"{precision:.3f}")
+    k2.metric("Recall", f"{recall:.3f}")
+    k3.metric("F1", f"{f1:.3f}")
+    k4.metric("Expected Cost", f"{cost:,.0f}")
+    k5.metric("True Positives", f"{true_positives:,}")
+
+
+def confusion_figure(*, tn: int, fp: int, fn: int, tp: int, fp_warn: float) -> go.Figure:
+    cm = np.array([[tn, fp], [fn, tp]])
+    fig = go.Figure(
+        data=go.Heatmap(
+            z=cm,
+            x=["Pred:<br>Non-Fraud", "Pred:<br>Fraud"],
+            y=["Actual: Non-Fraud", "Actual: Fraud"],
+            text=cm,
+            texttemplate="%{text}",
+            colorscale="RdBu",
+            reversescale=True,
+            showscale=False,
+        )
+    )
+    fig.update_xaxes(side="top", tickangle=0)
+    fig = style_fig(fig, "Confusion Matrix")
+    fig.add_annotation(
+        text=f"FP={fp:,} (warn≥{int(fp_warn)})",
+        x=1,
+        y=0,
+        xanchor="right",
+        yanchor="top",
+        yshift=-8,
+        xref="paper",
+        yref="paper",
+        showarrow=False,
+        font=dict(color="red" if fp >= fp_warn else PRIMARY, size=12),
+    )
+    return fig
+
+
+def policy_tradeoff_figure(by_policy: pd.DataFrame) -> go.Figure:
+    fig = go.Figure(
+        [
+            go.Bar(
+                x=by_policy.index,
+                y=by_policy[metric],
+                name=metric,
+                texttemplate="%{y:.2f}",
+                textposition="outside",
+                hovertemplate="%{y:.3f}",
+                marker_cornerradius=4,
+            )
+            for metric in ("Precision", "Recall")
+        ]
+    )
+    fig.update_layout(bargap=0.55, bargroupgap=0.08)
+    fig.update_yaxes(range=[0, 1.1], dtick=0.2, showgrid=False)
+    return style_fig(fig, "Precision and Recall by Policy")
 
 
 @dataclass
@@ -343,9 +415,81 @@ class ModelMetricsPage:
         self.thr_p90_default = thr_p90_default
         self.thr_mincost_default = thr_mincost_default
 
+    def _render_holdout(
+        self, state: RunState, *, thr: float, cost_fp: float, cost_fn: float
+    ) -> bool:
+        """Show the release's stored holdout results for data that has no labels to score."""
+        results = holdout_results(load_metadata(), state.model_key)
+        if not results:
+            return False
+
+        rows = []
+        for name, result in results.items():
+            (tn, fp), (fn, tp) = result["confusion_matrix"]
+            rows.append(
+                {
+                    "Policy": name.replace("_", " ").title(),
+                    "Threshold": result["threshold"],
+                    "Precision": result["precision"],
+                    "Recall": result["recall"],
+                    "F1": result["f1"],
+                    "False positives": fp,
+                    "Missed fraud": fn,
+                    "Expected cost": fp * cost_fp + fn * cost_fn,
+                }
+            )
+        by_policy = pd.DataFrame(rows).set_index("Policy")
+        holdout = np.array(next(iter(results.values()))["confusion_matrix"])
+        st.info(
+            "The loaded data has no fraud labels, so it cannot be scored. These are the stored "
+            f"holdout results of the packaged model: {holdout.sum():,} transactions it was not "
+            f"trained or tuned on, {holdout[1].sum():,} of them fraud."
+        )
+
+        preset = next((k for k, v in results.items() if math.isclose(v["threshold"], thr)), None)
+        if preset is not None:
+            current = results[preset]
+            (tn, fp), (fn, tp) = current["confusion_matrix"]
+            operating_point_metrics(
+                precision=current["precision"],
+                recall=current["recall"],
+                f1=current["f1"],
+                cost=fp * cost_fp + fn * cost_fn,
+                true_positives=tp,
+            )
+            st.caption(
+                f"Model: {state.model_key} · policy preset: {preset} · threshold={thr:.3f} · "
+                f"ROC AUC={current['roc_auc']:.3f} · "
+                f"average precision={current['average_precision']:.3f}"
+            )
+            c1, c2 = st.columns(2)
+            plotly_full_width(
+                c1, confusion_figure(tn=tn, fp=fp, fn=fn, tp=tp, fp_warn=self.fp_warn)
+            )
+            plotly_full_width(c2, policy_tradeoff_figure(by_policy))
+        else:
+            st.info(
+                f"Threshold {thr:.3f} is not one of the stored policy presets. Pick a preset in "
+                "the sidebar, or upload labeled data to score this threshold."
+            )
+            plotly_full_width(st, policy_tradeoff_figure(by_policy))
+
+        st.markdown("#### All policy presets")
+        dataframe_full_width(st, by_policy.round(4))
+        st.caption(
+            "Reference results on a public card-fraud dataset, not a benchmark for your traffic."
+        )
+        return True
+
     def render(self, *, thr: float, cost_fp: float, cost_fn: float) -> None:
         st.subheader("Threshold & Cost Analysis")
         state = st.session_state.get("last_run", None)
+        if (
+            state is not None
+            and state.y_true is None
+            and self._render_holdout(state, thr=thr, cost_fp=cost_fp, cost_fn=cost_fn)
+        ):
+            return
         if not state or state.y_true is None:
             st.info(
                 "Upload a labeled dataset (with 'Class') and run prediction to view model metrics."
@@ -372,24 +516,19 @@ class ModelMetricsPage:
 
         cost_now = expected_cost(y_true, y_prob, thr, float(cost_fp), float(cost_fn))
 
-        st.markdown('<div class="card">', unsafe_allow_html=True)
-        k1, k2, k3, k4, k5 = st.columns(5)
-        k1.metric("Precision", f"{prec:.3f}")
-        k2.metric("Recall", f"{rec:.3f}")
-        k3.metric("F1", f"{f1:.3f}")
-        k4.metric("Expected Cost", f"{cost_now:,.0f}")
-        k5.metric("True Positives", f"{tp:,}")
-        st.markdown("</div>", unsafe_allow_html=True)
+        operating_point_metrics(precision=prec, recall=rec, f1=f1, cost=cost_now, true_positives=tp)
 
         st.markdown("#### KPI Trends (across thresholds)")
+        st.caption(f"The dashed line marks the active threshold, {thr:.3f}.")
         s1, s2, s3 = st.columns(3)
         grid_spark = np.linspace(0.0, 1.0, 51)
 
-        def kpi_sparkline(values, title, fmt="{:.3f}") -> None:
-            fig = go.Figure(go.Scatter(y=values, mode="lines", fill="tozeroy"))
-            fig.update_layout(height=80, margin=dict(l=0, r=0, t=0, b=0), showlegend=False)
+        def kpi_sparkline(values, title) -> None:
+            fig = go.Figure(go.Scatter(x=grid_spark, y=values, mode="lines", fill="tozeroy"))
+            fig.add_vline(x=thr, line_dash="dash", line_color=PRIMARY)
+            fig.update_layout(height=110, margin=dict(l=0, r=0, t=8, b=24), showlegend=False)
             fig = style_fig(fig, None)
-            st.metric(title, fmt.format(values[-1]))
+            st.markdown(f"**{title}**")
             plotly_full_width(st, fig)
 
         prec_list, rec_list, cost_list = [], [], []
@@ -400,42 +539,18 @@ class ModelMetricsPage:
             cost_list.append(expected_cost(y_true, y_prob, t, float(cost_fp), float(cost_fn)))
 
         with s1:
-            kpi_sparkline(prec_list, "Precision (sweep)")
+            kpi_sparkline(prec_list, "Precision")
         with s2:
-            kpi_sparkline(rec_list, "Recall (sweep)")
+            kpi_sparkline(rec_list, "Recall")
         with s3:
-            kpi_sparkline(cost_list, "Expected Cost (sweep)", fmt="{:,.0f}")
+            kpi_sparkline(cost_list, "Expected Cost")
 
         st.markdown("---")
         c1, c2, c3 = st.columns(3)
 
         warn_color = "red" if fp >= self.fp_warn else PRIMARY
 
-        cm = np.array([[tn, fp], [fn, tp]])
-        fig_cm = go.Figure(
-            data=go.Heatmap(
-                z=cm,
-                x=["Pred: Non-Fraud", "Pred: Fraud"],
-                y=["Actual: Non-Fraud", "Actual: Fraud"],
-                text=cm,
-                texttemplate="%{text}",
-                colorscale="RdBu",
-                reversescale=True,
-                showscale=False,
-            )
-        )
-        fig_cm.update_xaxes(side="top")
-        fig_cm = style_fig(fig_cm, "Confusion Matrix")
-        fig_cm.add_annotation(
-            text=f"FP={fp:,} (warn≥{int(self.fp_warn)})",
-            x=0.95,
-            y=-0.18,
-            xref="paper",
-            yref="paper",
-            showarrow=False,
-            font=dict(color=warn_color, size=12),
-        )
-        plotly_full_width(c1, fig_cm)
+        plotly_full_width(c1, confusion_figure(tn=tn, fp=fp, fn=fn, tp=tp, fp_warn=self.fp_warn))
 
         fpr, tpr, _ = roc_curve(y_true, y_prob)
         roc_auc = auc(fpr, tpr)
@@ -493,12 +608,14 @@ class ModelMetricsPage:
             x=self.thr_p90_default,
             line_color="green",
             annotation_text=f"P@90%≈{self.thr_p90_default:.3f}",
+            annotation_yshift=-56,
             line_dash="dot",
         )
         fig_cost.add_vline(
             x=self.thr_mincost_default,
             line_color="orange",
             annotation_text=f"MinCost≈{self.thr_mincost_default:.3f}",
+            annotation_yshift=-74,
             line_dash="dot",
         )
         fig_cost.update_layout(xaxis_title="Threshold", yaxis_title="Expected Cost")
@@ -575,7 +692,9 @@ class ModelMetricsPage:
                 yaxis_title="Precision",
                 updatemenus=[
                     dict(
-                        type="buttons", buttons=[dict(label="Play", method="animate", args=[None])]
+                        type="buttons",
+                        font_color="#111827",
+                        buttons=[dict(label="Play", method="animate", args=[None])],
                     )
                 ],
             )
@@ -598,9 +717,34 @@ class ModelInsightsPage:
         """
         return load_models()
 
+    def _render_trained(self, state: RunState) -> bool:
+        """Show what the model learned in training when there are no labels to permute against."""
+        importances = trained_importances(self._models().get(state.model_key))
+        if importances is None:
+            return False
+
+        st.subheader("Feature Importance (Training)")
+        top = importances.nlargest(self.top_k).sort_values()
+        fig = px.bar(
+            x=top.to_numpy(),
+            y=top.index,
+            orientation="h",
+            labels={"x": "share of total importance", "y": "feature"},
+        )
+        fig.update_traces(marker_line_width=0.5, opacity=0.95)
+        plotly_full_width(st, style_fig(fig, f"Top {self.top_k} Features"))
+        st.caption(
+            "The loaded data has no fraud labels, so this shows what the packaged model relied on "
+            "in training. Upload labeled data for permutation importance. Interpret with care "
+            "(correlated features may share importance)."
+        )
+        return True
+
     def render(self) -> None:
-        st.subheader("Feature Importance (Permutation)")
         state = st.session_state.get("last_run", None)
+        if state is not None and state.y_true is None and self._render_trained(state):
+            return
+        st.subheader("Feature Importance (Permutation)")
         if not state or state.y_true is None:
             st.info("Run a labeled prediction first to compute importances.")
             return
