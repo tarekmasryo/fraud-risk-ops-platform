@@ -42,11 +42,11 @@ def try_load_default_dataset() -> tuple[pd.DataFrame | None, str]:
                 return df, f"Loaded default dataset: {Path(p).name}"
             except Exception:
                 continue
-    spec = SyntheticCreditcardSpec()
-    df = generate_synthetic_creditcard(spec)
+    # Generated rows do not follow real fraud patterns, so labels would only score noise.
+    df = generate_synthetic_creditcard(SyntheticCreditcardSpec(include_label=False))
     return (
         df,
-        "Loaded synthetic sample dataset. Upload a compatible CSV for project-specific results.",
+        "Loaded a synthetic sample without fraud labels. Upload a compatible CSV for project-specific results.",
     )
 
 

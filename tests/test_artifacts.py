@@ -5,13 +5,16 @@ import json
 
 import joblib
 import numpy as np
+import pytest
 
 from fraud_dashboard.core import artifacts
 from fraud_dashboard.core.artifacts import (
     check_env_versions,
+    holdout_results,
     load_bundle,
     load_metadata,
     load_models,
+    load_thresholds,
     project_root,
 )
 
@@ -72,3 +75,22 @@ def test_check_env_versions_mismatch_warnings() -> None:
 def test_metadata_json_is_valid() -> None:
     raw = (project_root() / "artifacts" / "metadata.json").read_text(encoding="utf-8")
     assert json.loads(raw)["release"]["version"] == "0.1.0"
+
+
+@pytest.mark.parametrize("model_key", ["rf", "xgb"])
+def test_stored_holdout_results_match_the_packaged_policies(model_key) -> None:
+    results = holdout_results(load_metadata(), model_key)
+    policies = load_thresholds()["policies"]
+    assert set(results) == set(policies)
+    for name, result in results.items():
+        assert result["threshold"] == pytest.approx(policies[name]["thresholds"][model_key])
+        (tn, fp), (fn, tp) = result["confusion_matrix"]
+        assert (tn + fp, fn + tp) == (42648, 74)
+        assert result["precision"] == pytest.approx(tp / (tp + fp))
+        assert result["recall"] == pytest.approx(tp / (tp + fn))
+        assert result["f1"] == pytest.approx(2 * tp / (2 * tp + fp + fn))
+
+
+def test_holdout_results_are_empty_without_a_stored_evaluation() -> None:
+    assert holdout_results({}, "rf") == {}
+    assert holdout_results(load_metadata(), "unknown-model") == {}

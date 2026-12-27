@@ -7,6 +7,9 @@
 - Pin pyarrow to 25.0.1 so the Streamlit console opens again: newer releases refuse the pinned NumPy 1.26.4. The tests missed it because MLflow 3.17.2 kept pyarrow below 26 in the development environment, so CI now also opens the console in its runtime image.
 - Update MLflow to 3.18.0 for GHSA-wqmh-qccw-pqwf and GHSA-28fh-3wp4-rx6v.
 - Accept CVE-2026-137940 in Pillow 13.0.0 until 2027-01-31, because no patched release exists yet. The affected `ImageMath` code is not used here.
+- Show the stored holdout results on Model Metrics, and the importances learned in training on Model Insights, when the loaded data has no fraud labels. The built-in sample no longer carries labels: its random rows made both models score 0.000.
+- Plot the KPI trends against the threshold instead of reporting their value at threshold 1.0, which was always zero for precision and recall.
+- Keep chart titles clear of legends and axis labels, and replace the README screenshots, four of which showed a different page.
 
 - Upgrade scikit-learn to 1.5.2 and regenerate the coherent reference model release from independently verified Kaggle dataset version 3.
 - Remove the CVE-2024-5206 exception after a no-exemption installed-environment audit.

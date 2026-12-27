@@ -275,6 +275,27 @@ def test_two_class_evaluation_still_runs(ui, monkeypatch):
     importance.assert_called_once()
 
 
+def test_trend_charts_follow_the_threshold_instead_of_showing_its_last_value(ui):
+    predict(frame(), ui)
+    ui.metric.reset_mock()
+    pages.plotly_full_width.reset_mock()
+    metrics_page().render(thr=0.5, cost_fp=5.0, cost_fn=200.0)
+    trends = [call.args[1] for call in pages.plotly_full_width.call_args_list[:3]]
+    assert all((fig.data[0].x[0], fig.data[0].x[-1]) == (0.0, 1.0) for fig in trends)
+    assert all(fig.layout.shapes[0].x0 == 0.5 for fig in trends)
+    ui.metric.assert_not_called()
+
+
+def test_unlabeled_data_without_a_stored_evaluation_asks_for_labels(ui, monkeypatch):
+    predict(frame().drop(columns="Class"), ui)
+    monkeypatch.setattr(pages, "load_metadata", lambda: {})
+    monkeypatch.setattr(pages.ModelInsightsPage, "_models", lambda self: {"rf": object()})
+    metrics_page().render(thr=0.5, cost_fp=5.0, cost_fn=200.0)
+    assert "Upload a labeled dataset" in ui.info.call_args.args[0]
+    pages.ModelInsightsPage(top_k=2).render()
+    assert "Run a labeled prediction first" in ui.info.call_args.args[0]
+
+
 def test_elapsed_time_does_not_create_wall_clock_risk():
     results = [
         reason_codes_for_record({"Time": t, "Amount": 1000}, score=0.8, threshold=0.5)

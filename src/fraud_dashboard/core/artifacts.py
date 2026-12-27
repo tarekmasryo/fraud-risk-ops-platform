@@ -50,6 +50,13 @@ def load_metadata(root: Path | None = None) -> dict[str, Any]:
     return _read_json(meta_path)
 
 
+def holdout_results(metadata: dict[str, Any], model_key: str) -> dict[str, dict[str, Any]]:
+    """Return one model's stored holdout results, keyed by policy preset."""
+    evaluation = metadata.get("independent_evaluation") or {}
+    model = (evaluation.get("models") or {}).get(model_key) or {}
+    return model.get("holdout_by_policy") or {}
+
+
 def load_thresholds(root: Path | None = None) -> dict[str, Any]:
     adir = artifacts_dir(root)
     raw = _read_json(adir / "thresholds.json")
