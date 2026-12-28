@@ -14,7 +14,6 @@ DEFAULT_DATA_PATHS = [
     "data/demo_creditcard.csv",
     "creditcard.csv",
     "data/creditcard.csv",
-    "/mnt/data/creditcard.csv",
 ]
 
 
