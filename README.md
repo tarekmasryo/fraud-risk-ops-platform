@@ -444,8 +444,7 @@ Auto-load order:
 1. `data/demo_creditcard.csv`
 2. `creditcard.csv`
 3. `data/creditcard.csv`
-4. `/mnt/data/creditcard.csv`
-5. A generated sample without fraud labels, because random rows do not follow real fraud patterns.
+4. A generated sample without fraud labels, because random rows do not follow real fraud patterns.
 
 For data without labels, **Model Metrics** shows the stored holdout results of the packaged models, and **Model Insights** shows the feature importances learned in training.
 
